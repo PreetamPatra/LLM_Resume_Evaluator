@@ -99,6 +99,9 @@ job_data=json.loads(json_jobDesc)
 job=jobdescription(**job_data)
 
 
+class MatchResult(BaseModel):
+    score: float
+    details: dict
 
 class Experience(BaseModel):
     company_name: str | None = Field(default=None, description="Name of the company")
@@ -118,5 +121,88 @@ class Resume(BaseModel):
     certifications: list[str] = Field(default_factory=list, description="List of certifications obtained by the candidate")
     total_years_of_experience: float | None = Field(default=None, description="Total years of professional experience")
 
+score_schema=MatchResult.model_json_schema()
+resume_schema=Resume.model_json_schema()
+
+
+def parse_resume(resume_text:str):
+    
+    system_prompt=f'''
+    You are an expert resume parser.
+    You will be given a resume your job is to extract structured information from the resume in {resume_schema} format.
+    Don't add any extra information. Stay strict to the {resume_schema} format and response in JSON object output.
+
+    IMPORTANT:
+    Don't invent any information. 
+    If any information is missing in the resume, leave it as an empty list or string in the output.
+    Information of skills will also be extracted from experiences, certifications, and projects sections of the resume.
+    Information of total_years_of_experience will be calculated as cumulative sum of years of each job_title from experiences section of the resume.
+    Information of experiences may also be there with titles work experience, professional experience, employment history, etc. So please extract experiences from all such sections.
+    Keep the text concise and easy readable don't invent and add extra information don't use unnecassary tokens.
+    '''
+    
+    user_prompt=f'''
+    analyse the following resume {resume_text} and extract structured information from it in {resume_schema} format.
+    '''
+    
+    message_system={'role':'system','content':system_prompt}
+    
+    message_user={'role':'user','content':user_prompt}
+    
+    messages=[message_system,message_user]
+    
+    response=client.chat.completions.create(model=model,messages=messages, response_format=response_format, temperature=0)
+    json_resume=response.choices[0].message.content
+    
+    resume_data=json.loads(json_resume)
+    
+    parsed_resume=Resume(**resume_data)
+    
+    return parsed_resume
+
+
+def evaluate_resume(parsed_resume, job) -> MatchResult: 
+    
+    system_prompt=f'''
+    You are an expert resume evaluator.
+    You will be given a parsed resume {parsed_resume.model_dump_json()} and a job description {job.model_dump_json()} your job is to evaluate the resume against the job description and provide a match score between 0 to 100 and short and useful explanation of the score in {score_schema} format.
+    Don't add any extra information. Stay strict to the {score_schema} format.
+
+    Give me:
+
+    Inside score provide the following information:
+    1. score: A match score between 0 to 100 indicating how well the resume matches the job description.
+
+    Inside details provide the following information:
+    1. candidate's name
+    2. candidate's matching skills
+    3. candidate's missing skills
+    4. candidate's matching experiences
+    5. candidate's missing experiences
+    6. A short and useful verdict of the score
+
+    IMPORTANT:
+    Don't invent any information. 
+    Keep the text concise and easy readable don't invent and add extra information don't use unnecassary tokens.
+    '''
+    
+    user_prompt=f'''
+    analyse the following parsed resume {parsed_resume.model_dump_json()} and job description {job.model_dump_json()} and evaluate the score in {score_schema} format.
+    '''
+    
+    message_system={'role':'system','content':system_prompt}
+    
+    message_user={'role':'user','content':user_prompt}
+    
+    messages=[message_system,message_user]
+    
+    response=client.chat.completions.create(model=model,messages=messages, response_format=response_format, temperature=0)
+    json_match_result=response.choices[0].message.content
+    
+    match_result_data=json.loads(json_match_result)
+    
+    match_result=MatchResult(**match_result_data)
+    
+    return match_result
 
 
